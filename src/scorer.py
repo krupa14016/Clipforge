@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ollama import chat
 from pydantic import BaseModel, Field, computed_field
+from features import blend, heuristic_score
 
 ROOT = Path(__file__).resolve().parent.parent
 CHUNK_DIR = ROOT / "data" / "chunks"
@@ -14,18 +15,20 @@ MODEL = "qwen2.5:3b"
 
 SYSTEM_PROMPT = """You are an editor who picks the best moments for short videos (Reels, Shorts).
 Judge the passage as a standalone 30-60 second short for a general audience.
-Rate three criteria, each from 1 (very weak) to 5 (excellent):
+Rate three criteria, each from 1 to 5:
 - hook: would the first sentence make a stranger keep watching?
 - surprise: does it contain a surprising fact, strong emotion or real excitement?
 - standalone: can someone understand it without the rest of the video?
-Write the reason first: one full sentence naming the strongest or weakest point.
-Be strict. Most passages deserve 2 or 3. Give a 5 only rarely.
+Scale: 1 = very weak, 3 = average for a documentary, 5 = could go viral.
+Different passages are different, so use the full range and do not give every passage the same three numbers.
+Write the reason first: one full sentence about this passage only.
+The topic must be 2 to 5 words, never a copy of the passage.
 Answer only in the requested JSON format."""
 
 
 class MomentScore(BaseModel):
     """The exact shape of the answer we accept from the model."""
-    topic: str = Field(min_length=3)      # 2-5 words
+    topic: str = Field(min_length=3, max_length=40)   # 2-5 words, never the whole passage
     reason: str = Field(min_length=20)    # one full sentence, so "7-8" is rejected
     hook: int = Field(ge=1, le=5)
     surprise: int = Field(ge=1, le=5)
@@ -83,10 +86,12 @@ def score_all(chunk_file, limit=None):
             print(f"Chunk {chunk['id']}: {error}")
             result = {"topic": "", "reason": "model failed", "hook": None,
                       "surprise": None, "standalone": None, "score": None}
-        results.append({**chunk, **result})
-        print(f"Chunk {chunk['id']:>2} ({time.time() - started:4.1f}s)  score={result['score']}  "
-              f"[hook {result['hook']}, surprise {result['surprise']}, standalone {result['standalone']}]  {result['topic']}")
-
+        llm = result["score"]
+        rules = heuristic_score(chunk["text"])
+        final = None if llm is None else blend(llm, rules)
+        results.append({**chunk, **result, "llm_score": llm, "heuristic": rules, "score": final})
+        print(f"Chunk {chunk['id']:>2} ({time.time() - started:4.1f}s)  final={final}  "
+              f"[AI {llm}, rules {rules}]  {result['topic']}")
     SCORE_DIR.mkdir(parents=True, exist_ok=True)
     out_file = SCORE_DIR / chunk_file.name
     payload = {"source": data["source"], "model": MODEL, "chunks": results}
