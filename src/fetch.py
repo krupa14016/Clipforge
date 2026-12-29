@@ -1,6 +1,7 @@
 """fetch.py - get audio (or video) from a URL or a local file for ClipForge."""
 import argparse
 import shutil
+import json
 from pathlib import Path
 
 import yt_dlp
@@ -13,6 +14,11 @@ INPUT_DIR = ROOT / "data" / "input"
 def is_url(text):
     return text.startswith(("http://", "https://"))
 
+def save_card(card):
+    """Remember where a video came from, so later steps can cut clips from the same source."""
+    INPUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = INPUT_DIR / f"{card['id']}.info.json"
+    path.write_text(json.dumps(card, indent=2, ensure_ascii=False), encoding="utf-8")
 
 def check_license(info):
     """Show the license and ask before using a video that is not Creative Commons."""
@@ -37,12 +43,15 @@ def fetch(source, minutes=10, video=False):
             raise FileNotFoundError(f"File not found: {src}")
         target = INPUT_DIR / src.name
         shutil.copy(src, target)
+        save_card({"id": target.stem, "title": src.name, "url": None, "path": str(target)})
         return target
 
     # Case 2: a link -> look at it first, without downloading anything
     with yt_dlp.YoutubeDL({"quiet": True, "noplaylist": True}) as ydl:
         info = ydl.extract_info(source, download=False)
     check_license(info)
+    save_card({"id": info["id"], "title": info.get("title"), "uploader": info.get("uploader"),
+               "license": info.get("license") or "not stated", "url": source})
 
     target = INPUT_DIR / f"{info['id']}.{'mp4' if video else 'mp3'}"
     if target.exists():
