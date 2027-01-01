@@ -1,121 +1,91 @@
-"""clipper.py - make a short clip file for each top moment, straight from the link."""
+"""fetch.py - get audio (or video) from a URL or a local file for ClipForge."""
 import argparse
 import json
-import subprocess
-import time
+import shutil
 from pathlib import Path
 
 import yt_dlp
-from yt_dlp.utils import DownloadError, download_range_func
-
-from moments import mmss
+from yt_dlp.utils import download_range_func
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_DIR = ROOT / "data" / "input"
-MOMENT_DIR = ROOT / "data" / "moments"
-CLIP_DIR = ROOT / "data" / "clips"
-AUDIO_ONLY = {".mp3", ".wav", ".m4a"}
-NETWORK_ERRORS = (DownloadError, subprocess.CalledProcessError)
 
 
-def padded(start, end, pad=1.0):
-    """Add a little extra at both sides so words are not cut off."""
-    return max(0, start - pad), end + pad
+def is_url(text):
+    return text.startswith(("http://", "https://"))
 
 
-def with_retries(action, tries=3, wait=5, errors=NETWORK_ERRORS):
-    """Run action(); if it fails, wait a few seconds and try again (network hiccups happen)."""
-    for attempt in range(1, tries + 1):
-        try:
-            return action()
-        except errors:
-            print(f"   attempt {attempt}/{tries} failed")
-            if attempt == tries:
-                raise
-            time.sleep(wait)
+def save_card(card):
+    """Remember where a video came from, so later steps can cut clips from it."""
+    INPUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = INPUT_DIR / f"{card['id']}.info.json"
+    path.write_text(json.dumps(card, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def clip_from_link(url, start, end, name):
-    """Download ONLY the seconds start-end of the online video, not the whole video."""
-    options = {
-        "outtmpl": str(CLIP_DIR / f"{name}.%(ext)s"),
-        "noplaylist": True,
-        "format": "bv*[height<=720]+ba/b[height<=720]",
-        "merge_output_format": "mp4",
-        "download_ranges": download_range_func(None, [(start, end)]),
-        "force_keyframes_at_cuts": True,   # cut exactly, not at the nearest keyframe
-        "overwrites": True,                # a retry replaces any half-finished file
-        "quiet": True,
-        "no_warnings": True,
-    }
+def check_license(info):
+    """Show the license and ask before using a video that is not clearly free to use."""
+    lic = info.get("license") or "not stated"
+    print("Title    :", info.get("title"))
+    print("Duration :", info.get("duration"), "seconds")
+    print("License  :", lic)
+    if not any(w in lic.lower() for w in ("creative commons", "attribution", "public domain")):
+        answer = input("Is it YOUR video or public domain? (yes/no): ")
+        if answer.strip().lower() != "yes":
+            raise SystemExit("Stopped. Use your own, Creative Commons or public-domain videos.")
+
+
+def fetch(source, minutes=10, video=False):
+    """Return the path of the file that the rest of ClipForge will use."""
+    INPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Case 1: a file on your laptop
+    if not is_url(source):
+        src = Path(source)
+        if not src.exists():
+            raise FileNotFoundError(f"File not found: {src}")
+        target = INPUT_DIR / src.name
+        if src.resolve() != target.resolve():
+            shutil.copy(src, target)
+        save_card({"id": target.stem, "title": src.name, "url": None, "path": str(target)})
+        return target
+
+    # Case 2: a link
+    with yt_dlp.YoutubeDL({"quiet": True, "noplaylist": True}) as ydl:
+        info = ydl.extract_info(source, download=False)
+    check_license(info)
+    save_card({"id": info["id"], "title": info.get("title"), "uploader": info.get("uploader"),
+               "license": info.get("license") or "not stated", "url": source})
+
+    target = INPUT_DIR / f"{info['id']}.{'mp4' if video else 'mp3'}"
+    if target.exists():
+        print("Already downloaded:", target)
+        return target
+
+    options = {"outtmpl": str(INPUT_DIR / "%(id)s.%(ext)s"), "noplaylist": True}
+    if minutes:
+        options["download_ranges"] = download_range_func(None, [(0, minutes * 60)])
+        options["force_keyframes_at_cuts"] = True
+    if video:
+        options["format"] = "bv*[height<=?720]+ba/b[height<=?720]/b"
+        options["merge_output_format"] = "mp4"
+    else:
+        options["format"] = "bestaudio/best"
+        options["postprocessors"] = [
+            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "128"}
+        ]
+
     with yt_dlp.YoutubeDL(options) as ydl:
-        ydl.download([url])
-    return CLIP_DIR / f"{name}.mp4"
+        ydl.download([source])
 
-
-def clip_from_file(path, start, end, name):
-    """Cut a clip out of a video file on your laptop with ffmpeg."""
-    if Path(path).suffix.lower() in AUDIO_ONLY:
-        raise SystemExit("This source is audio only, so no video clips can be made.")
-    out = CLIP_DIR / f"{name}.mp4"
-    command = ["ffmpeg", "-y", "-loglevel", "error", "-ss", str(start), "-i", str(path),
-               "-t", str(round(end - start, 2)), "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "23", "-c:a", "aac", str(out)]
-    subprocess.run(command, check=True)
-    return out
-
-
-def newest_moments_file():
-    files = list(MOMENT_DIR.glob("*.json"))
-    if not files:
-        raise SystemExit("No moments found. Run run_week1.py first.")
-    return max(files, key=lambda p: p.stat().st_mtime)
-
-
-def make_clips(moments_file, pad=1.0, force=False):
-    """Return (clips that exist, ranks that failed)."""
-    moments_file = Path(moments_file)
-    video = moments_file.stem
-    card_file = INPUT_DIR / f"{video}.info.json"
-    if not card_file.exists():
-        raise SystemExit("No source card found. Run run_week1.py with the link or file again.")
-    card = json.loads(card_file.read_text(encoding="utf-8"))
-    moments = json.loads(moments_file.read_text(encoding="utf-8"))["moments"]
-
-    CLIP_DIR.mkdir(parents=True, exist_ok=True)
-    made, failed = [], []
-    for m in moments:
-        start, end = padded(m["start"], m["end"], pad)
-        name = f"{video}_top{m['rank']}"
-        target = CLIP_DIR / f"{name}.mp4"
-        print(f"Clip #{m['rank']}: {mmss(start)} - {mmss(end)}  ({m['topic']})")
-        if target.exists() and not force:
-            print("   already exists, skipping:", target.name)
-            made.append(target)
-            continue
-        print("   cutting (about 20-60 seconds)...")
-        if card.get("url"):
-            action = lambda: clip_from_link(card["url"], start, end, name)
-        else:
-            action = lambda: clip_from_file(card["path"], start, end, name)
-        try:
-            made.append(with_retries(action))
-            print("   saved:", target.name)
-        except NETWORK_ERRORS:
-            print("   FAILED after all tries")
-            failed.append(m["rank"])
-    return made, failed
+    if not target.exists():
+        raise RuntimeError("Download finished but the file was not found.")
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Make clip files for the top moments")
-    parser.add_argument("moments", nargs="?", help="moments file (default: newest)")
-    parser.add_argument("--pad", type=float, default=1.0, help="extra seconds at both ends")
-    parser.add_argument("--force", action="store_true", help="make clips again even if they exist")
+    parser = argparse.ArgumentParser(description="Get audio or video for ClipForge")
+    parser.add_argument("source", help="a link (URL) or a file path")
+    parser.add_argument("--minutes", type=int, default=10, help="only the first N minutes (0 = all)")
+    parser.add_argument("--video", action="store_true", help="download video too")
     args = parser.parse_args()
-    source = Path(args.moments) if args.moments else newest_moments_file()
-    clips, failed = make_clips(source, args.pad, args.force)
-    print("Done:", len(clips), "clips in", CLIP_DIR)
-    if failed:
-        print("Failed clips:", failed, "- run the same command again; finished clips are skipped.")
-        raise SystemExit(1)
+    print("Ready:", fetch(args.source, minutes=args.minutes or None, video=args.video))

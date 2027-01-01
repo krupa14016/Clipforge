@@ -85,7 +85,7 @@ def run(source, minutes=10, model="base", count=3, force=False):
     print("-" * 64)
     print("Seconds per step:", timings)
     log_run(video, model, timings, top)
-    return top
+    return video, top
 
 
 if __name__ == "__main__":
