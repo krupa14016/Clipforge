@@ -26,3 +26,4 @@ def test_run_is_logged_to_csv(tmp_path, monkeypatch):
     assert rows[0]["video"] == "abc"
     assert rows[0]["total"] == "31.0"
     assert rows[0]["top_chunks"] == "3 1"
+

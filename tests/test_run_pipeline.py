@@ -45,3 +45,18 @@ def test_pipeline_run_is_logged(tmp_path, monkeypatch):
     run_pipeline.log_run("abc", {"analyse": 10.0, "clips": 20.0}, 3)
     rows = list(csv.DictReader((tmp_path / "runs.csv").open(encoding="utf-8")))
     assert rows[0]["total"] == "30.0" and rows[0]["shorts_made"] == "3"
+
+def test_pipeline_calls_the_stages_in_order(tmp_path, monkeypatch):
+    calls = []
+    copy_file = tmp_path / "abc.json"
+    copy_file.write_text(json.dumps({"credit": None, "posts": []}))
+    p = run_pipeline
+    monkeypatch.setattr(p, "PACKAGE_DIR", tmp_path / "output")
+    monkeypatch.setattr(p, "RUN_LOG", tmp_path / "log.csv")
+    monkeypatch.setattr(p.run_week1, "run", lambda *a: calls.append("analyse") or ("abc", []))
+    monkeypatch.setattr(p.clipper, "make_clips", lambda *a: calls.append("clips") or ([], []))
+    monkeypatch.setattr(p.shorts, "make_shorts", lambda *a: calls.append("shorts") or ([], []))
+    monkeypatch.setattr(p.copywriter, "make_copy", lambda *a: calls.append("copy") or copy_file)
+    monkeypatch.setattr(p.designer, "make_cards", lambda *a: calls.append("cards") or [])
+    p.run_pipeline("some link")
+    assert calls == ["analyse", "clips", "shorts", "copy", "cards"]
