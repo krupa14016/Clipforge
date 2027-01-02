@@ -35,35 +35,35 @@ def with_retries(action, tries=3, wait=5, errors=NETWORK_ERRORS):
             time.sleep(wait)
 
 
+def download_full(url, name):
+    """Backup plan: download the video once in small size, and reuse it for every clip."""
+    full = INPUT_DIR / f"{name.rsplit('_top', 1)[0]}_full.mp4"
+    if not full.exists():
+        options = {"outtmpl": str(full), "noplaylist": True, "merge_output_format": "mp4",
+                   "format": "bv*[height<=?480]+ba/b[height<=?480]/b"}
+        with yt_dlp.YoutubeDL(options) as ydl:
+            ydl.download([url])
+    return full
+
+
 def clip_from_link(url, start, end, name):
-    """Download ONLY the seconds start-end of the online video, not the whole video."""
+    """Quick way: take only the needed seconds. If refused, use the backup."""
     options = {
         "outtmpl": str(CLIP_DIR / f"{name}.%(ext)s"),
         "noplaylist": True,
-        "format": "bv*[height<=720]+ba/b[height<=720]",
+        "format": "bv*[height<=?720]+ba/b[height<=?720]/b",
         "merge_output_format": "mp4",
         "download_ranges": download_range_func(None, [(start, end)]),
-        "force_keyframes_at_cuts": True,   # cut exactly, not at the nearest keyframe
-        "overwrites": True,                # a retry replaces any half-finished file
-        "quiet": True,
-        "no_warnings": True,
+        "force_keyframes_at_cuts": True,
+        "overwrites": True,
     }
-    with yt_dlp.YoutubeDL(options) as ydl:
-        ydl.download([url])
-    return CLIP_DIR / f"{name}.mp4"
-
-
-def clip_from_file(path, start, end, name):
-    """Cut a clip out of a video file on your laptop with ffmpeg."""
-    if Path(path).suffix.lower() in AUDIO_ONLY:
-        raise SystemExit("This source is audio only, so no video clips can be made.")
-    out = CLIP_DIR / f"{name}.mp4"
-    command = ["ffmpeg", "-y", "-loglevel", "error", "-ss", str(start), "-i", str(path),
-               "-t", str(round(end - start, 2)), "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "23", "-c:a", "aac", str(out)]
-    subprocess.run(command, check=True)
-    return out
-
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            ydl.download([url])
+        return CLIP_DIR / f"{name}.mp4"
+    except DownloadError:
+        print("   quick way refused, trying the backup way...")
+        return clip_from_file(download_full(url, name), start, end, name)
 
 def newest_moments_file():
     files = list(MOMENT_DIR.glob("*.json"))

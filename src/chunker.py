@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TRANSCRIPT_DIR = ROOT / "data" / "transcripts"
 CHUNK_DIR = ROOT / "data" / "chunks"
-SENTENCE_END = (".", "?", "!")
+SENTENCE_END = (".", "?", "!","|")
 
 
 def newest_transcript():

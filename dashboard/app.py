@@ -19,6 +19,7 @@ st.write("Give one video. Get finished shorts with subtitles, captions and cards
 upload = st.file_uploader("Upload your video", type=["mp4", "mov", "mkv", "webm"])
 link = st.text_input("...or paste a video link")
 handle = st.text_input("Your name on the cards", "")
+minutes = st.slider("Minutes to use from a link", 1, 10, 3)
 allowed = st.checkbox("This is my video, or I have the right to use it")
 
 if st.button("Make my shorts", type="primary"):
@@ -39,6 +40,7 @@ if st.button("Make my shorts", type="primary"):
         st.stop()
 
     command = [sys.executable, "-u", str(ROOT / "src" / "run_pipeline.py"), source]
+    command.append(f"--minutes={minutes}")
     if handle.strip():
         command.append(f"--handle={handle.strip()}")
 

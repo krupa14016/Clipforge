@@ -30,8 +30,9 @@ def transcribe(audio_path, model_size="base"):
     model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
     # vad_filter=True skips silence, which also avoids made-up words
-    segments, info = model.transcribe(str(audio_path), language="en", vad_filter=True)
+    segments, info = model.transcribe(str(audio_path), language=None, vad_filter=True)
     print(f"Audio length: {info.duration:.0f} seconds")
+    print(f"Language: {info.language} (sure: {info.language_probability:.0%})")
 
     results = []
     for seg in segments:  # Whisper produces the sentences one by one
@@ -39,7 +40,8 @@ def transcribe(audio_path, model_size="base"):
         results.append({"start": round(seg.start, 2), "end": round(seg.end, 2), "text": text})
         print(f"[{seg.start:7.2f} -> {seg.end:7.2f}] {text}")
 
-    data = {"source": audio_path.name, "model": model_size, "segments": results}
+    data = {"source": audio_path.name, "model": model_size,
+            "language": info.language, "segments": results}
     out_file = OUT_DIR / f"{audio_path.stem}.json"
     out_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Done in {time.time() - started:.0f} seconds")
